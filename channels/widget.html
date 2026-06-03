@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClinicBot — чат за записване на час</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --accent: #1f7ae0;
+      --accent-dark: #155fb0;
+      --bot: #eef2f8;
+      --text: #1b2430;
+      --muted: #7a8699;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .chat {
+      width: 100%;
+      max-width: 420px;
+      height: 600px;
+      max-height: 100vh;
+      background: var(--panel);
+      border-radius: 16px;
+      box-shadow: 0 10px 40px rgba(20, 40, 80, 0.15);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chat__header {
+      background: var(--accent);
+      color: #fff;
+      padding: 16px 20px;
+    }
+    .chat__header h1 { margin: 0; font-size: 1.05rem; }
+    .chat__header p { margin: 2px 0 0; font-size: 0.8rem; opacity: 0.85; }
+    .chat__messages {
+      flex: 1;
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 80%;
+      padding: 10px 14px;
+      border-radius: 14px;
+      line-height: 1.4;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+    .msg--bot { background: var(--bot); align-self: flex-start; border-bottom-left-radius: 4px; }
+    .msg--user { background: var(--accent); color: #fff; align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg--error { background: #fdecec; color: #b3261e; align-self: center; font-size: 0.82rem; }
+    .typing { color: var(--muted); font-size: 0.82rem; align-self: flex-start; padding: 4px 6px; }
+    .chat__form {
+      display: flex;
+      gap: 8px;
+      padding: 12px;
+      border-top: 1px solid #e6eaf0;
+    }
+    .chat__form textarea {
+      flex: 1;
+      resize: none;
+      border: 1px solid #d4dae4;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font: inherit;
+      max-height: 96px;
+    }
+    .chat__form textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .chat__form button {
+      border: 0;
+      background: var(--accent);
+      color: #fff;
+      padding: 0 18px;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chat__form button:hover { background: var(--accent-dark); }
+    .chat__form button:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <div class="chat" role="region" aria-label="Чат за записване на час">
+    <div class="chat__header">
+      <h1>Дентал Студио Смайл</h1>
+      <p>Запишете час — отговаряме веднага</p>
+    </div>
+    <div class="chat__messages" id="messages"></div>
+    <form class="chat__form" id="form">
+      <textarea id="input" rows="1" placeholder="Напишете съобщение…" autocomplete="off" required></textarea>
+      <button type="submit" id="send">Изпрати</button>
+    </form>
+  </div>
+
+  <script>
+    // --- Config -------------------------------------------------------------
+    // The widget only knows a public clinic id and the API URL. No secrets here.
+    const CLINIC_ID = "demo-clinic";
+    const API_URL = "/api/messages"; // same-origin in the demo
+
+    const messagesEl = document.getElementById("messages");
+    const formEl = document.getElementById("form");
+    const inputEl = document.getElementById("input");
+    const sendEl = document.getElementById("send");
+    let conversationId = null;
+
+    // textContent (never innerHTML) so a reply can't inject HTML/script (XSS-safe).
+    function addMessage(text, kind) {
+      const el = document.createElement("div");
+      el.className = "msg msg--" + kind;
+      el.textContent = text;
+      messagesEl.appendChild(el);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      return el;
+    }
+
+    function showTyping() {
+      const el = document.createElement("div");
+      el.className = "typing";
+      el.textContent = "пише…";
+      messagesEl.appendChild(el);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      return el;
+    }
+
+    async function send(text) {
+      addMessage(text, "user");
+      sendEl.disabled = true;
+      const typing = showTyping();
+      try {
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clinic_id: CLINIC_ID,
+            message: text,
+            conversation_id: conversationId,
+          }),
+        });
+        typing.remove();
+        if (!res.ok) {
+          addMessage("Възникна грешка (" + res.status + "). Опитайте отново.", "error");
+          return;
+        }
+        const data = await res.json();
+        conversationId = data.conversation_id;
+        addMessage(data.reply, "bot");
+      } catch (err) {
+        typing.remove();
+        addMessage("Няма връзка със сървъра. Опитайте отново.", "error");
+      } finally {
+        sendEl.disabled = false;
+        inputEl.focus();
+      }
+    }
+
+    formEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = inputEl.value.trim();
+      if (!text) return;
+      inputEl.value = "";
+      send(text);
+    });
+
+    // Enter sends, Shift+Enter makes a newline.
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        formEl.requestSubmit();
+      }
+    });
+
+    addMessage("Здравейте! Аз съм виртуалният асистент на клиниката. Как мога да Ви помогна да запишете час?", "bot");
+    inputEl.focus();
+  </script>
+</body>
+</html>

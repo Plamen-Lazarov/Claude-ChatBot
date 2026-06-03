@@ -1,0 +1,45 @@
+# Secrets — NEVER commit
+.env
+*.env
+!.env.example
+
+# Google service-account key / credentials — NEVER commit
+service-account.json
+service-account*.json
+credentials.json
+token.json
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Testing / tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code local config / claude-flow tooling (not part of the app)
+.claude/
+.claude-flow/
+.mcp.json
