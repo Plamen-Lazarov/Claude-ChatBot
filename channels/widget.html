@@ -92,6 +92,30 @@
     }
     .chat__form button:hover { background: var(--accent-dark); }
     .chat__form button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .chat__privacy {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-top: 1px solid #e6eaf0;
+      font-size: 0.72rem;
+      color: var(--muted);
+      line-height: 1.3;
+    }
+    .chat__privacy .link {
+      border: 0;
+      background: none;
+      color: var(--accent);
+      font: inherit;
+      font-size: 0.72rem;
+      text-decoration: underline;
+      cursor: pointer;
+      padding: 0;
+      white-space: nowrap;
+    }
+    .chat__privacy .link:hover { color: var(--accent-dark); }
+    .chat__privacy .link:disabled { opacity: 0.5; cursor: not-allowed; }
   </style>
 </head>
 <body>
@@ -105,18 +129,26 @@
       <textarea id="input" rows="1" placeholder="Напишете съобщение…" autocomplete="off" required></textarea>
       <button type="submit" id="send">Изпрати</button>
     </form>
+    <div class="chat__privacy">
+      <span>Данните Ви (име, телефон) се обработват само за записване на час.</span>
+      <button type="button" id="forget" class="link">Изтрий данните ми</button>
+    </div>
   </div>
 
   <script>
     // --- Config -------------------------------------------------------------
     // The widget only knows a public clinic id and the API URL. No secrets here.
     const CLINIC_ID = "demo-clinic";
-    const API_URL = "/api/messages"; // same-origin in the demo
+    // Same-origin in the demo. When embedding on a clinic's own site, set
+    // API_BASE to the ClinicBot server origin, e.g. "https://bot.example.com".
+    const API_BASE = "";
+    const API_URL = API_BASE + "/api/messages";
 
     const messagesEl = document.getElementById("messages");
     const formEl = document.getElementById("form");
     const inputEl = document.getElementById("input");
     const sendEl = document.getElementById("send");
+    const forgetEl = document.getElementById("forget");
     let conversationId = null;
 
     // textContent (never innerHTML) so a reply can't inject HTML/script (XSS-safe).
@@ -184,6 +216,40 @@
         formEl.requestSubmit();
       }
     });
+
+    // GDPR right to erasure: delete this conversation's data (and cancel any
+    // upcoming appointment). conversationId is cleared so further messages
+    // start fresh. Replies use textContent (in addMessage) so they're XSS-safe.
+    async function forgetData() {
+      if (!conversationId) {
+        addMessage("Все още няма запазени данни за изтриване.", "bot");
+        return;
+      }
+      const ok = confirm(
+        "Сигурни ли сте? Това ще изтрие данните Ви от този разговор и ще анулира предстоящи часове."
+      );
+      if (!ok) return;
+      forgetEl.disabled = true;
+      try {
+        const res = await fetch(
+          API_BASE + "/api/conversations/" + encodeURIComponent(conversationId) + "/forget",
+          { method: "POST", headers: { "Content-Type": "application/json" } }
+        );
+        if (!res.ok) {
+          addMessage("Възникна грешка при изтриването (" + res.status + ").", "error");
+          return;
+        }
+        const data = await res.json();
+        addMessage(data.detail || "Данните Ви бяха изтрити.", "bot");
+        conversationId = null;
+      } catch (err) {
+        addMessage("Няма връзка със сървъра. Опитайте отново.", "error");
+      } finally {
+        forgetEl.disabled = false;
+      }
+    }
+
+    forgetEl.addEventListener("click", forgetData);
 
     addMessage("Здравейте! Аз съм виртуалният асистент на клиниката. Как мога да Ви помогна да запишете час?", "bot");
     inputEl.focus();
