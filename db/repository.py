@@ -90,13 +90,14 @@ def forget_conversation(db: Session, conversation_id: str) -> dict | None:
     """Erase a patient's personal data for one conversation (GDPR right to erasure).
 
     Redacts every message's content and the name/phone on the conversation's
-    bookings, and marks those bookings ``cancelled`` (the linked calendar event
-    is removed separately by the caller). Returns a summary including the
-    calendar event ids that still need cancelling, or ``None`` if the
-    conversation does not exist.
+    bookings, and marks those bookings ``cancelled``. Returns a summary whose
+    ``cancelled`` list describes each appointment cancelled this call (non-PII
+    ``service``/``start`` plus the ``event_id`` to remove from the calendar), so
+    the caller can delete the calendar event and notify the owner. Returns
+    ``None`` if the conversation does not exist.
 
-    Idempotent: re-running redacts nothing further and returns no event ids, so
-    a patient can safely click "delete my data" twice.
+    Idempotent: re-running redacts nothing further and returns an empty
+    ``cancelled`` list, so a patient can safely click "delete my data" twice.
     """
     convo = db.get(Conversation, conversation_id)
     if convo is None:
@@ -109,7 +110,7 @@ def forget_conversation(db: Session, conversation_id: str) -> dict | None:
             messages_redacted += 1
 
     bookings_redacted = 0
-    event_ids: list[str] = []
+    cancelled: list[dict] = []
     for booking in convo.bookings:
         changed = False
         if booking.patient_name != REDACTED:
@@ -120,10 +121,16 @@ def forget_conversation(db: Session, conversation_id: str) -> dict | None:
         if booking.status != "cancelled":
             booking.status = "cancelled"
             changed = True
-        # Only surface the event for cancellation the first time we erase this
-        # booking, so repeat calls don't re-hit the calendar API.
-        if changed and booking.calendar_event_id:
-            event_ids.append(booking.calendar_event_id)
+        # Only report the appointment the first time we erase it, so repeat
+        # calls don't re-hit the calendar API or re-notify the owner.
+        if changed:
+            cancelled.append(
+                {
+                    "service": booking.service,
+                    "start": booking.start_time,
+                    "event_id": booking.calendar_event_id,
+                }
+            )
 
     db.commit()
     return {
@@ -131,7 +138,7 @@ def forget_conversation(db: Session, conversation_id: str) -> dict | None:
         "clinic_id": convo.clinic_id,
         "messages_redacted": messages_redacted,
         "bookings_redacted": bookings_redacted,
-        "calendar_event_ids": event_ids,
+        "cancelled": cancelled,
     }
 
 

@@ -91,7 +91,9 @@ def test_forget_redacts_pii_and_returns_event_ids(make_session) -> None:
 
     assert summary["messages_redacted"] == 2
     assert summary["bookings_redacted"] == 1
-    assert summary["calendar_event_ids"] == ["evt1"]
+    assert summary["cancelled"] == [
+        {"service": "Преглед", "start": "2026-07-10T09:00:00+03:00", "event_id": "evt1"}
+    ]
     assert summary["clinic_id"] == "demo-clinic"
 
     with make_session() as db:
@@ -120,7 +122,7 @@ def test_forget_is_idempotent(make_session) -> None:
 
     assert again["messages_redacted"] == 0
     assert again["bookings_redacted"] == 0
-    assert again["calendar_event_ids"] == []  # nothing left to cancel
+    assert again["cancelled"] == []  # nothing left to cancel
 
 
 def test_forget_unknown_conversation_returns_none(make_session) -> None:
@@ -133,6 +135,7 @@ def test_forget_unknown_conversation_returns_none(make_session) -> None:
 
 def test_forget_endpoint_erases_and_cancels(client, make_session, monkeypatch) -> None:
     cancelled: list[str] = []
+    notified: list[dict] = []
 
     class FakeCalendar:
         def __init__(self) -> None:
@@ -141,7 +144,15 @@ def test_forget_endpoint_erases_and_cancels(client, make_session, monkeypatch) -
         def cancel_event(self, clinic, event_id) -> None:
             cancelled.append(event_id)
 
+    class SpyNotifier:
+        def notify_booking(self, clinic, booking) -> None:
+            pass
+
+        def notify_cancellation(self, clinic, cancellation) -> None:
+            notified.append(cancellation)
+
     monkeypatch.setattr(main, "CalendarService", FakeCalendar)
+    monkeypatch.setattr(main, "get_notifier", lambda: SpyNotifier())
 
     cid = _make_conversation_with_booking(client, monkeypatch)
     resp = client.post(f"/api/conversations/{cid}/forget")
@@ -153,6 +164,10 @@ def test_forget_endpoint_erases_and_cancels(client, make_session, monkeypatch) -
     assert data["appointments_cancelled"] == 1
     assert "изтрити" in data["detail"]
     assert cancelled == ["evt1"]
+    # The owner is told the slot is free again, with non-PII details only.
+    assert len(notified) == 1
+    assert notified[0]["service"] == "Преглед"
+    assert "name" not in notified[0]
 
     with make_session() as db:
         assert db.query(Booking).one().patient_name == "[redacted]"

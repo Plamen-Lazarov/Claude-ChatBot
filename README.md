@@ -114,8 +114,9 @@ free/busy, reporting `[OK]` or `[ERROR]` with a hint.
 - ✅ **Prompt hardening** — scope-lock, prompt-injection resistance, medical-triage refusal with an emergency phone fallback.
 - ✅ **GDPR** — code-enforced consent (`consent_confirmed`) before booking;
   on-demand erasure via `POST /api/conversations/{id}/forget` (exposed as a
-  "delete my data" control in the widget; redacts stored PII and cancels the
-  linked calendar event); scheduled PII scrub via `python -m scripts.scrub_pii`
+  "delete my data" control in the widget; redacts stored PII, cancels the
+  linked calendar event and notifies the clinic owner the slot is free);
+  scheduled PII scrub via `python -m scripts.scrub_pii`
   (`RETENTION_DAYS`, default 90).
 
 ### Still open before production

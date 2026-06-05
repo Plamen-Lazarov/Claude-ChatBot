@@ -33,6 +33,7 @@ from config.settings import configure_logging, get_settings
 from db import repository
 from db.seed import seed_demo_clinic
 from db.session import SessionLocal, get_db, init_db
+from notifications.factory import get_notifier
 
 logger = logging.getLogger(__name__)
 
@@ -150,28 +151,40 @@ def forget_conversation_data(
     if summary is None:
         raise HTTPException(status_code=404, detail="Непознат разговор.")
 
-    cancelled = 0
-    event_ids = summary["calendar_event_ids"]
-    if event_ids:
+    cancelled = summary["cancelled"]
+    appointments_cancelled = 0
+    if cancelled:
         clinic = repository.get_clinic_config(db, summary["clinic_id"])
+        notifier = get_notifier()
+        # Build the calendar client once; if creds are missing the DB erasure
+        # (the legal obligation) still stands and we just skip calendar deletes.
+        calendar = None
         try:
             calendar = CalendarService()
-            for event_id in event_ids:
-                try:
-                    calendar.cancel_event(clinic, event_id)
-                    cancelled += 1
-                except Exception:  # noqa: BLE001 - erasure must hold even if one delete fails
-                    logger.exception("Could not cancel calendar event %s during erasure", event_id)
-        except Exception:  # noqa: BLE001 - no calendar creds / API down: DB erasure still stands
+        except Exception:  # noqa: BLE001 - no calendar creds / API down
             logger.exception("Calendar unavailable during erasure for conversation %s", conversation_id)
 
+        for appt in cancelled:
+            event_id = appt.get("event_id")
+            if calendar and event_id:
+                try:
+                    calendar.cancel_event(clinic, event_id)
+                    appointments_cancelled += 1
+                except Exception:  # noqa: BLE001 - one failed delete must not abort erasure
+                    logger.exception("Could not cancel calendar event %s during erasure", event_id)
+            # Tell the owner the slot is free again (best-effort, never raises here).
+            try:
+                notifier.notify_cancellation(clinic, appt)
+            except Exception:  # noqa: BLE001 - notification must never break erasure
+                logger.exception("Owner cancellation notice failed for clinic %s", summary["clinic_id"])
+
     detail = "Данните Ви бяха изтрити."
-    if cancelled:
+    if appointments_cancelled:
         detail += " Предстоящи часове бяха анулирани."
     return {
         "conversation_id": conversation_id,
         "messages_redacted": summary["messages_redacted"],
         "bookings_redacted": summary["bookings_redacted"],
-        "appointments_cancelled": cancelled,
+        "appointments_cancelled": appointments_cancelled,
         "detail": detail,
     }

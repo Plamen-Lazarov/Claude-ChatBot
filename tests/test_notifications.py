@@ -21,12 +21,19 @@ def _clinic(**overrides) -> ClinicConfig:
     return ClinicConfig(**base)
 
 
+_CANCELLATION = {"service": "Преглед", "start": "2026-07-10T09:00:00+03:00", "event_id": "evt1"}
+
+
 class _SpyNotifier(Notifier):
     def __init__(self) -> None:
         self.calls: list = []
+        self.cancellations: list = []
 
     def notify_booking(self, clinic, booking) -> None:
         self.calls.append((clinic.id, booking))
+
+    def notify_cancellation(self, clinic, cancellation) -> None:
+        self.cancellations.append((clinic.id, cancellation))
 
 
 class _FakeSMTP:
@@ -91,3 +98,31 @@ def test_email_notifier_falls_back_without_owner_email() -> None:
     notifier = EmailNotifier(host="smtp.example.com", fallback=spy)
     notifier.notify_booking(_clinic(owner_email=None), _BOOKING)
     assert len(spy.calls) == 1
+
+
+def test_log_notifier_cancellation_does_not_raise(caplog) -> None:
+    with caplog.at_level("INFO"):
+        LogNotifier().notify_cancellation(_clinic(), _CANCELLATION)
+    assert "Преглед" in caplog.text
+
+
+def test_email_notifier_sends_cancellation(monkeypatch) -> None:
+    _FakeSMTP.sent = []
+    monkeypatch.setattr("notifications.email.smtplib.SMTP", _FakeSMTP)
+    notifier = EmailNotifier(host="smtp.example.com", user="u", password="p", sender="bot@example.com")
+
+    notifier.notify_cancellation(_clinic(), _CANCELLATION)
+
+    assert len(_FakeSMTP.sent) == 1
+    msg = _FakeSMTP.sent[0]
+    assert msg["To"] == "owner@example.com"
+    assert "Анулиран" in msg["Subject"]
+    body = msg.get_content()
+    assert "Преглед" in body  # non-PII service is included
+    assert "0888" not in body  # ...but the erased phone/name must not leak
+
+
+def test_email_notifier_cancellation_falls_back_without_host() -> None:
+    spy = _SpyNotifier()
+    EmailNotifier(host="", fallback=spy).notify_cancellation(_clinic(), _CANCELLATION)
+    assert len(spy.cancellations) == 1
