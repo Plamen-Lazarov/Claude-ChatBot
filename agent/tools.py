@@ -8,10 +8,12 @@ the agent can recover and reply politely instead of crashing.
 """
 
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from agent.clinic_config import ClinicConfig
 from calendar_service.service import CalendarService, SlotUnavailable
+from db import repository
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +77,9 @@ TOOL_SCHEMAS: list[dict] = [
 # --- Implementations --------------------------------------------------------
 
 
-def check_availability(tool_input: dict, clinic: ClinicConfig, calendar: CalendarService) -> dict:
+def check_availability(
+    tool_input: dict, clinic: ClinicConfig, calendar: CalendarService, db=None
+) -> dict:
     """Read open slots from the clinic's calendar and return them as ISO strings."""
     try:
         start = date.fromisoformat(tool_input["start_date"])
@@ -89,8 +93,15 @@ def check_availability(tool_input: dict, clinic: ClinicConfig, calendar: Calenda
         except ValueError as exc:
             return {"error": f"Невалидна крайна дата: {exc}"}
 
+    # Treat in-flight DB reservations as busy so two patients can't be offered
+    # (and confirm) the same slot concurrently.
+    extra_busy = None
+    if db is not None:
+        repository.cleanup_expired_reservations(db)
+        extra_busy = repository.active_reservation_intervals(db, clinic.id)
+
     try:
-        slots = calendar.check_availability(clinic, start, end)
+        slots = calendar.check_availability(clinic, start, end, extra_busy=extra_busy)
     except Exception as exc:  # noqa: BLE001 - keep the bot resilient to API errors
         logger.exception("check_availability failed for clinic %s", clinic.id)
         return {"error": f"Грешка при проверка на наличност: {exc}"}
@@ -106,7 +117,9 @@ def check_availability(tool_input: dict, clinic: ClinicConfig, calendar: Calenda
     }
 
 
-def book_appointment(tool_input: dict, clinic: ClinicConfig, calendar: CalendarService) -> dict:
+def book_appointment(
+    tool_input: dict, clinic: ClinicConfig, calendar: CalendarService, db=None
+) -> dict:
     """Create the calendar event and return a confirmation."""
     required = ("name", "phone", "datetime", "service")
     missing = [field_name for field_name in required if not tool_input.get(field_name)]
@@ -124,6 +137,19 @@ def book_appointment(tool_input: dict, clinic: ClinicConfig, calendar: CalendarS
     except ValueError as exc:
         return {"status": "error", "error": f"Невалидна дата/час: {exc}"}
 
+    # Acquire a short DB reservation lock to close the TOCTOU double-booking race
+    # (Google Calendar has no atomic lock). The unique (clinic, start) constraint
+    # means only one concurrent request can hold the slot.
+    tz = ZoneInfo(clinic.timezone)
+    start_dt = when if when.tzinfo else when.replace(tzinfo=tz)
+    end_dt = start_dt + timedelta(minutes=clinic.appointment_length_min)
+    start_iso = start_dt.isoformat()
+    if db is not None and not repository.reserve_slot(db, clinic.id, start_iso, end_dt.isoformat()):
+        return {
+            "status": "unavailable",
+            "error": "Този час току-що беше зает. Моля, изберете друг свободен час.",
+        }
+
     try:
         result = calendar.book_appointment(
             clinic,
@@ -133,9 +159,13 @@ def book_appointment(tool_input: dict, clinic: ClinicConfig, calendar: CalendarS
             service=tool_input["service"],
         )
     except SlotUnavailable as exc:
-        # Expected: the slot is taken/past/off-hours. Let the agent offer another.
+        # Expected: the slot is taken/past/off-hours. Release the hold, offer another.
+        if db is not None:
+            repository.release_reservation(db, clinic.id, start_iso)
         return {"status": "unavailable", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - keep the bot resilient to API errors
+        if db is not None:
+            repository.release_reservation(db, clinic.id, start_iso)
         logger.exception("book_appointment failed for clinic %s", clinic.id)
         return {"status": "error", "error": f"Грешка при запис: {exc}"}
 
@@ -160,7 +190,7 @@ TOOL_FUNCTIONS = {
 
 
 def dispatch_tool(
-    name: str, tool_input: dict, *, clinic: ClinicConfig, calendar: CalendarService
+    name: str, tool_input: dict, *, clinic: ClinicConfig, calendar: CalendarService, db=None
 ) -> dict:
     """Run the named tool and return its result dict.
 
@@ -170,4 +200,4 @@ def dispatch_tool(
     fn = TOOL_FUNCTIONS.get(name)
     if fn is None:
         return {"error": f"Unknown tool: {name}"}
-    return fn(tool_input, clinic, calendar)
+    return fn(tool_input, clinic, calendar, db)

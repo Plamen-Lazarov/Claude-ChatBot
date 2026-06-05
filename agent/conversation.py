@@ -33,7 +33,7 @@ class ConversationService:
         history = repository.load_history(convo)
         history.append({"role": "user", "content": text})
 
-        result = run_conversation(history, clinic)
+        result = run_conversation(history, clinic, db=self.db)
 
         repository.add_message(self.db, convo, "user", text)
         repository.add_message(self.db, convo, "assistant", result.reply)

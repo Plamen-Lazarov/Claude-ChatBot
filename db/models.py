@@ -7,7 +7,7 @@ structured clinic config bits (working hours, services).
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Text, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -80,3 +80,22 @@ class Booking(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     conversation: Mapped["Conversation"] = relationship(back_populates="bookings")
+
+
+class SlotReservation(Base):
+    """Short-lived hold on a slot to prevent concurrent double-booking.
+
+    The unique (clinic_id, start_time) constraint is the actual lock: only one
+    concurrent insert for a given slot succeeds. Rows expire (``expires_at``)
+    so a crashed/failed booking can't hold a slot forever.
+    """
+
+    __tablename__ = "slot_reservations"
+    __table_args__ = (UniqueConstraint("clinic_id", "start_time", name="uq_reservation_slot"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    clinic_id: Mapped[str] = mapped_column(ForeignKey("clinics.id"))
+    start_time: Mapped[str]  # ISO 8601 (tz-aware)
+    end_time: Mapped[str]
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

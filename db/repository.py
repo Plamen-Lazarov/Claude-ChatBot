@@ -5,11 +5,16 @@ the ``ClinicConfig`` shape the agent already understands.
 """
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agent.clinic_config import ClinicConfig
-from db.models import Booking, Clinic, Conversation, Message
+from db.models import Booking, Clinic, Conversation, Message, SlotReservation
+
+# How long a slot stays held while a booking is being created.
+RESERVATION_TTL_MIN = 5
 
 
 def clinic_to_config(clinic: Clinic) -> ClinicConfig:
@@ -74,3 +79,75 @@ def add_booking(db: Session, conversation: Conversation, clinic_id: str, booking
             consent_given=bool(booking.get("consent_confirmed")),
         )
     )
+
+
+def _parse_iso(value: str) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def cleanup_expired_reservations(db: Session, now: datetime | None = None) -> None:
+    """Delete reservations whose hold has expired."""
+    now = now or datetime.now(timezone.utc)
+    db.query(SlotReservation).filter(SlotReservation.expires_at < now).delete()
+    db.commit()
+
+
+def active_reservation_intervals(
+    db: Session, clinic_id: str, now: datetime | None = None
+) -> list[tuple[datetime, datetime]]:
+    """Return (start, end) datetimes of non-expired reservations for a clinic.
+
+    Used as extra 'busy' intervals when computing open slots, so a slot being
+    booked by one conversation isn't offered to another.
+    """
+    now = now or datetime.now(timezone.utc)
+    rows = (
+        db.query(SlotReservation)
+        .filter(SlotReservation.clinic_id == clinic_id, SlotReservation.expires_at >= now)
+        .all()
+    )
+    intervals: list[tuple[datetime, datetime]] = []
+    for row in rows:
+        start = _parse_iso(row.start_time)
+        end = _parse_iso(row.end_time)
+        if start and end:
+            intervals.append((start, end))
+    return intervals
+
+
+def reserve_slot(
+    db: Session,
+    clinic_id: str,
+    start_iso: str,
+    end_iso: str,
+    now: datetime | None = None,
+    ttl_min: int = RESERVATION_TTL_MIN,
+) -> bool:
+    """Atomically hold a slot. Returns False if already held (unique clash)."""
+    now = now or datetime.now(timezone.utc)
+    db.add(
+        SlotReservation(
+            clinic_id=clinic_id,
+            start_time=start_iso,
+            end_time=end_iso,
+            expires_at=now + timedelta(minutes=ttl_min),
+        )
+    )
+    try:
+        db.commit()
+        return True
+    except IntegrityError:
+        db.rollback()
+        return False
+
+
+def release_reservation(db: Session, clinic_id: str, start_iso: str) -> None:
+    """Release a held slot (e.g. when the booking ultimately failed)."""
+    db.query(SlotReservation).filter(
+        SlotReservation.clinic_id == clinic_id, SlotReservation.start_time == start_iso
+    ).delete()
+    db.commit()

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from anthropic import Anthropic
+from sqlalchemy.orm import Session
 
 from agent.clinic_config import ClinicConfig
 from agent.prompts import build_system_prompt
@@ -63,6 +64,7 @@ def run_conversation(
     *,
     client: Anthropic | None = None,
     calendar: CalendarService | None = None,
+    db: Session | None = None,
     max_tool_iterations: int = 5,
 ) -> AgentResult:
     """Run one assistant turn over the given history.
@@ -110,7 +112,7 @@ def run_conversation(
         messages.append({"role": "assistant", "content": _content_to_dicts(response.content)})
         tool_results: list[dict] = []
         for block in tool_uses:
-            result = dispatch_tool(block.name, block.input, clinic=clinic, calendar=calendar)
+            result = dispatch_tool(block.name, block.input, clinic=clinic, calendar=calendar, db=db)
             if block.name == "book_appointment" and result.get("status") == "confirmed":
                 bookings.append(result)
             tool_results.append(

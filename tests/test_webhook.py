@@ -53,7 +53,7 @@ def client(make_session):
 
 def test_post_message_returns_reply(client, monkeypatch) -> None:
     monkeypatch.setattr(
-        conversation_module, "run_conversation", lambda h, c: AgentResult("Здравейте! Как мога да помогна?")
+        conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("Здравейте! Как мога да помогна?")
     )
     resp = client.post("/api/messages", json={"clinic_id": "demo-clinic", "message": "Здравейте"})
     assert resp.status_code == 200
@@ -64,7 +64,7 @@ def test_post_message_returns_reply(client, monkeypatch) -> None:
 
 def test_conversation_history_persists(client, monkeypatch) -> None:
     monkeypatch.setattr(
-        conversation_module, "run_conversation", lambda h, c: AgentResult(f"len={len(h)}")
+        conversation_module, "run_conversation", lambda h, c, **kw: AgentResult(f"len={len(h)}")
     )
     first = client.post("/api/messages", json={"clinic_id": "demo-clinic", "message": "edno"})
     convo_id = first.json()["conversation_id"]
@@ -90,7 +90,7 @@ def test_booking_is_persisted(client, make_session, monkeypatch) -> None:
         "link": "https://calendar.google.com/evt1",
     }
     monkeypatch.setattr(
-        conversation_module, "run_conversation", lambda h, c: AgentResult("Готово!", bookings=[booking])
+        conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("Готово!", bookings=[booking])
     )
     resp = client.post("/api/messages", json={"clinic_id": "demo-clinic", "message": "запиши ме"})
     assert resp.status_code == 200
@@ -119,7 +119,7 @@ def test_root_serves_widget(client) -> None:
 
 
 def test_rate_limit_returns_429(client, monkeypatch) -> None:
-    monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c: AgentResult("ok"))
+    monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("ok"))
     main.limiter.enabled = True  # the fixture disables it by default
     try:
         statuses = [

@@ -106,10 +106,15 @@ free/busy, reporting `[OK]` or `[ERROR]` with a hint.
 7. ✅ SQLite models: clinics, conversations, messages, bookings
 8. ✅ Per-clinic config (hours, slot length, buffer, services, calendar ID)
 
-### Known gaps before production
-- **No auth/rate-limiting** on `/api/messages` (anyone can spend API tokens / create events).
-- **Double-booking** is mitigated by a pre-insert free/busy recheck (+ working-hours
-  and past-time validation), but it's not atomic — a sub-second TOCTOU window remains
-  without a reservation lock.
-- **PII** (name/phone) stored in DB + calendar — needs GDPR retention/consent handling.
-- Clinic config is seeded from code; no admin UI to edit it yet.
+### Security & compliance status
+- ✅ **Rate limiting** — IP-based (slowapi), `30/hour` per IP on `/api/messages` (configurable via `RATE_LIMIT`).
+- ✅ **Double-booking** — DB reservation lock (`slot_reservations`, unique clinic+start, TTL expiry) **plus** a free/busy recheck and working-hours/past validation.
+- ✅ **Prompt hardening** — scope-lock, prompt-injection resistance, medical-triage refusal with an emergency phone fallback.
+- ✅ **GDPR** — code-enforced consent (`consent_confirmed`) before booking; PII scrub via `python -m scripts.scrub_pii` (`RETENTION_DAYS`, default 90).
+
+### Still open before production
+- **No authentication** on the API (it's rate-limited, but unauthenticated).
+- Rate-limit + reservation storage are in-memory / SQLite (single-process); use Redis + Postgres for multi-instance scale.
+- No admin UI to manage clinics; config is seeded from code.
+- Widget needs a visible privacy notice + a patient data-deletion (DSAR) path.
+- Schema changes recreate the dev DB (no Alembic migrations yet).

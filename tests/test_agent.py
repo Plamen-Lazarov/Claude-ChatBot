@@ -32,7 +32,7 @@ class FakeCalendar:
         self._unavailable = unavailable
         self.calls: list = []
 
-    def check_availability(self, clinic, start_date, end_date=None):
+    def check_availability(self, clinic, start_date, end_date=None, **_):
         self.calls.append(("check", start_date, end_date))
         return self._slots
 

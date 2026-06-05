@@ -86,8 +86,13 @@ class CalendarService:
         *,
         now: datetime | None = None,
         max_slots: int = 8,
+        extra_busy: list[tuple[datetime, datetime]] | None = None,
     ) -> list[datetime]:
-        """Return open slots for the clinic between start_date and end_date."""
+        """Return open slots for the clinic between start_date and end_date.
+
+        ``extra_busy`` lets the caller add non-calendar busy intervals (e.g.
+        pending DB slot reservations) so in-flight bookings aren't offered.
+        """
         tz = ZoneInfo(clinic.timezone)
         now = now or datetime.now(tz)
         end_date = end_date or start_date
@@ -97,6 +102,8 @@ class CalendarService:
         time_min = datetime.combine(start_date, time.min, tz)
         time_max = datetime.combine(end_date, time.max, tz)
         busy = self._query_busy(clinic.google_calendar_id, time_min, time_max)
+        if extra_busy:
+            busy = busy + list(extra_busy)
         return compute_open_slots(clinic, start_date, end_date, busy, now=now, max_slots=max_slots)
 
     def _query_busy(

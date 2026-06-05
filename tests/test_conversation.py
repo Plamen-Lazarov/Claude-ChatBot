@@ -50,7 +50,7 @@ class _SpyNotifier(Notifier):
 
 def test_handle_persists_and_notifies(monkeypatch) -> None:
     monkeypatch.setattr(
-        conversation_module, "run_conversation", lambda h, c: AgentResult("Готово!", bookings=[_BOOKING])
+        conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("Готово!", bookings=[_BOOKING])
     )
     db = _session()
     clinic = repository.get_clinic_config(db, "demo-clinic")
@@ -68,7 +68,7 @@ def test_handle_persists_and_notifies(monkeypatch) -> None:
 
 def test_notification_failure_does_not_break_booking(monkeypatch) -> None:
     monkeypatch.setattr(
-        conversation_module, "run_conversation", lambda h, c: AgentResult("Готово!", bookings=[_BOOKING])
+        conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("Готово!", bookings=[_BOOKING])
     )
     db = _session()
     clinic = repository.get_clinic_config(db, "demo-clinic")
@@ -81,7 +81,7 @@ def test_notification_failure_does_not_break_booking(monkeypatch) -> None:
 
 
 def test_no_booking_means_no_notification(monkeypatch) -> None:
-    monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c: AgentResult("Здравейте!"))
+    monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("Здравейте!"))
     db = _session()
     clinic = repository.get_clinic_config(db, "demo-clinic")
     spy = _SpyNotifier()
