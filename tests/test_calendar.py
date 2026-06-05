@@ -7,6 +7,7 @@ A fake Google client mimics the chained ``freebusy().query().execute()`` and
 from datetime import date, datetime
 
 import pytest
+from googleapiclient.errors import HttpError
 from zoneinfo import ZoneInfo
 
 from agent.clinic_config import ClinicConfig
@@ -96,6 +97,10 @@ class _Events:
     def insert(self, calendarId, body):  # noqa: N803 - matches Google API kwarg
         self._recorder["insert"] = {"calendarId": calendarId, "body": body}
         return _Exec(self._result)
+
+    def delete(self, calendarId, eventId):  # noqa: N803 - matches Google API kwarg
+        self._recorder["delete"] = {"calendarId": calendarId, "eventId": eventId}
+        return _Exec(None)
 
 
 class FakeGoogleClient:
@@ -199,3 +204,51 @@ def test_book_appointment_rejects_past() -> None:
             service="Преглед",
             now=NOW,
         )
+
+
+# --- cancel_event (GDPR erasure / cancellation) ----------------------------
+
+
+class _FakeResp:
+    """Minimal stand-in for an httplib2 response, enough to build an HttpError."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.reason = "x"
+
+
+class _RaisingClient:
+    """A Google client whose events().delete().execute() raises a given error."""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    def events(self):
+        return self
+
+    def delete(self, calendarId, eventId):  # noqa: N803 - matches Google API kwarg
+        return self
+
+    def execute(self):
+        raise self._exc
+
+
+def test_cancel_event_deletes() -> None:
+    client = FakeGoogleClient(busy_result={}, insert_result={})
+    svc = CalendarService(client=client)
+
+    svc.cancel_event(_clinic(), "evt9")
+
+    assert client.recorder["delete"] == {"calendarId": "cal@example.com", "eventId": "evt9"}
+
+
+def test_cancel_event_ignores_already_deleted() -> None:
+    # A 410 (Gone) / 404 means the event is already removed — treat as success.
+    svc = CalendarService(client=_RaisingClient(HttpError(_FakeResp(410), b"{}")))
+    svc.cancel_event(_clinic(), "evt9")  # must not raise
+
+
+def test_cancel_event_propagates_other_errors() -> None:
+    svc = CalendarService(client=_RaisingClient(HttpError(_FakeResp(500), b"{}")))
+    with pytest.raises(HttpError):
+        svc.cancel_event(_clinic(), "evt9")

@@ -8,6 +8,8 @@ constructed with an injected client in tests.
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from googleapiclient.errors import HttpError
+
 from agent.clinic_config import ClinicConfig
 from calendar_service.auth import get_calendar_client
 
@@ -175,3 +177,21 @@ class CalendarService:
             "start": start.isoformat(),
             "end": end.isoformat(),
         }
+
+    def cancel_event(self, clinic: ClinicConfig, event_id: str) -> None:
+        """Delete an event from the clinic's calendar.
+
+        Used by the GDPR erasure path so a patient's appointment (which carries
+        their name and phone in the event body) doesn't linger in the clinic's
+        Google Calendar after they ask to be forgotten. Idempotent: an
+        already-deleted or missing event (HTTP 404/410) is treated as success.
+        """
+        try:
+            self._client.events().delete(
+                calendarId=clinic.google_calendar_id, eventId=event_id
+            ).execute()
+        except HttpError as exc:
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            if status in (404, 410):
+                return  # already gone — nothing to erase
+            raise

@@ -16,6 +16,11 @@ from db.models import Booking, Clinic, Conversation, Message, SlotReservation
 # How long a slot stays held while a booking is being created.
 RESERVATION_TTL_MIN = 5
 
+# Placeholder written into personal-data fields when they are erased, both by
+# the on-demand GDPR request (``forget_conversation``) and the scheduled
+# retention scrub (``scripts.scrub_pii``). Kept here as the single source of truth.
+REDACTED = "[redacted]"
+
 
 def clinic_to_config(clinic: Clinic) -> ClinicConfig:
     """Map a Clinic row to the ClinicConfig the agent/calendar code expects."""
@@ -79,6 +84,55 @@ def add_booking(db: Session, conversation: Conversation, clinic_id: str, booking
             consent_given=bool(booking.get("consent_confirmed")),
         )
     )
+
+
+def forget_conversation(db: Session, conversation_id: str) -> dict | None:
+    """Erase a patient's personal data for one conversation (GDPR right to erasure).
+
+    Redacts every message's content and the name/phone on the conversation's
+    bookings, and marks those bookings ``cancelled`` (the linked calendar event
+    is removed separately by the caller). Returns a summary including the
+    calendar event ids that still need cancelling, or ``None`` if the
+    conversation does not exist.
+
+    Idempotent: re-running redacts nothing further and returns no event ids, so
+    a patient can safely click "delete my data" twice.
+    """
+    convo = db.get(Conversation, conversation_id)
+    if convo is None:
+        return None
+
+    messages_redacted = 0
+    for msg in convo.messages:
+        if msg.content != REDACTED:
+            msg.content = REDACTED
+            messages_redacted += 1
+
+    bookings_redacted = 0
+    event_ids: list[str] = []
+    for booking in convo.bookings:
+        changed = False
+        if booking.patient_name != REDACTED:
+            booking.patient_name = REDACTED
+            booking.phone = REDACTED
+            bookings_redacted += 1
+            changed = True
+        if booking.status != "cancelled":
+            booking.status = "cancelled"
+            changed = True
+        # Only surface the event for cancellation the first time we erase this
+        # booking, so repeat calls don't re-hit the calendar API.
+        if changed and booking.calendar_event_id:
+            event_ids.append(booking.calendar_event_id)
+
+    db.commit()
+    return {
+        "conversation_id": conversation_id,
+        "clinic_id": convo.clinic_id,
+        "messages_redacted": messages_redacted,
+        "bookings_redacted": bookings_redacted,
+        "calendar_event_ids": event_ids,
+    }
 
 
 def _parse_iso(value: str) -> datetime | None:
