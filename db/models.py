@@ -28,6 +28,7 @@ class Clinic(Base):
     buffer_min: Mapped[int] = mapped_column(default=10)
     services: Mapped[list] = mapped_column(JSON, default=list)
     google_calendar_id: Mapped[str] = mapped_column(default="primary")
+    phone: Mapped[str | None] = mapped_column(nullable=True)
     owner_email: Mapped[str | None] = mapped_column(nullable=True)
     owner_phone: Mapped[str | None] = mapped_column(nullable=True)
 
@@ -75,6 +76,7 @@ class Booking(Base):
     calendar_event_id: Mapped[str | None] = mapped_column(nullable=True)
     calendar_link: Mapped[str | None] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(default="confirmed")
+    consent_given: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     conversation: Mapped["Conversation"] = relationship(back_populates="bookings")

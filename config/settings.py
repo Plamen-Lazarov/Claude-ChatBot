@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_use_tls: bool = True
 
+    # Abuse protection (slowapi rate limit string, e.g. "30/hour")
+    rate_limit: str = "30/hour"
+    # GDPR data retention: days after the appointment before PII is scrubbed
+    retention_days: int = 90
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

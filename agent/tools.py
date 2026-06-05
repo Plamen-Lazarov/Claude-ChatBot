@@ -61,8 +61,12 @@ TOOL_SCHEMAS: list[dict] = [
                     "description": "Appointment start in ISO 8601 local time, e.g. 2026-06-10T09:00:00.",
                 },
                 "service": {"type": "string", "description": "The service to book."},
+                "consent_confirmed": {
+                    "type": "boolean",
+                    "description": "True ONLY after the patient explicitly consents to storing their personal data (name, phone) for the booking.",
+                },
             },
-            "required": ["name", "phone", "datetime", "service"],
+            "required": ["name", "phone", "datetime", "service", "consent_confirmed"],
         },
     },
 ]
@@ -109,6 +113,12 @@ def book_appointment(tool_input: dict, clinic: ClinicConfig, calendar: CalendarS
     if missing:
         return {"status": "error", "error": f"Липсват данни: {', '.join(missing)}"}
 
+    if not tool_input.get("consent_confirmed"):
+        return {
+            "status": "error",
+            "error": "Изисква се изрично съгласие за обработка на личните данни преди записване.",
+        }
+
     try:
         when = datetime.fromisoformat(tool_input["datetime"])
     except ValueError as exc:
@@ -137,6 +147,7 @@ def book_appointment(tool_input: dict, clinic: ClinicConfig, calendar: CalendarS
         "service": tool_input["service"],
         "name": tool_input["name"],
         "phone": tool_input["phone"],
+        "consent_confirmed": True,
     }
 
 

@@ -16,9 +16,12 @@ Run locally with:
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -31,6 +34,10 @@ from db.session import SessionLocal, get_db, init_db
 
 _WIDGET_FILE = Path(__file__).resolve().parent.parent / "channels" / "widget.html"
 _web_channel = WebChannel()
+
+# IP-based rate limiting to protect Anthropic credits from spam/scraping.
+# In-memory storage = per-process (fine for MVP; use Redis storage_uri to scale).
+limiter = Limiter(key_func=get_remote_address)
 
 
 @asynccontextmanager
@@ -49,6 +56,8 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # The widget is embeddable on clinic sites (other origins). No cookies/auth are
 # used, so a permissive origin policy is acceptable for now; restrict to known
@@ -93,7 +102,8 @@ def health() -> dict[str, str]:
 
 
 @app.post("/api/messages", response_model=MessageResponse, tags=["chat"])
-def post_message(req: MessageRequest, db: Session = Depends(get_db)) -> dict:
+@limiter.limit(get_settings().rate_limit)
+def post_message(request: Request, req: MessageRequest, db: Session = Depends(get_db)) -> dict:
     """Handle a patient message and return the AI's reply."""
     clinic = repository.get_clinic_config(db, req.clinic_id)
     if clinic is None:

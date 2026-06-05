@@ -25,6 +25,7 @@ def seed_demo_clinic(db: Session) -> None:
             buffer_min=DEMO_CLINIC.buffer_min,
             services=list(DEMO_CLINIC.services),
             google_calendar_id=DEMO_CLINIC.google_calendar_id,
+            phone=DEMO_CLINIC.phone,
             owner_email=DEMO_CLINIC.owner_email,
             owner_phone=DEMO_CLINIC.owner_phone,
         )

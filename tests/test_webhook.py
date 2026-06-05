@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import agent.conversation as conversation_module
+import api.main as main
 from agent.service import AgentResult
 from api.main import app
 from db.models import Base, Booking
@@ -43,9 +44,11 @@ def client(make_session):
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
+    main.limiter.enabled = False  # don't rate-limit the ordinary tests
     # No `with` — we don't run lifespan, so the real clinicbot.db is never touched.
     yield TestClient(app)
     app.dependency_overrides.clear()
+    main.limiter.enabled = True
 
 
 def test_post_message_returns_reply(client, monkeypatch) -> None:
@@ -113,3 +116,17 @@ def test_root_serves_widget(client) -> None:
     resp = client.get("/")
     assert resp.status_code == 200
     assert "ClinicBot" in resp.text
+
+
+def test_rate_limit_returns_429(client, monkeypatch) -> None:
+    monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c: AgentResult("ok"))
+    main.limiter.enabled = True  # the fixture disables it by default
+    try:
+        statuses = [
+            client.post("/api/messages", json={"clinic_id": "demo-clinic", "message": "hi"}).status_code
+            for _ in range(35)
+        ]
+    finally:
+        main.limiter.enabled = False
+    assert 200 in statuses  # some succeed
+    assert 429 in statuses  # then the 30/hour limit kicks in

@@ -24,6 +24,7 @@ def clinic_to_config(clinic: Clinic) -> ClinicConfig:
         buffer_min=clinic.buffer_min,
         services=list(clinic.services or []),
         google_calendar_id=clinic.google_calendar_id,
+        phone=clinic.phone,
         owner_email=clinic.owner_email,
         owner_phone=clinic.owner_phone,
     )
@@ -70,5 +71,6 @@ def add_booking(db: Session, conversation: Conversation, clinic_id: str, booking
             calendar_event_id=booking.get("event_id"),
             calendar_link=booking.get("link"),
             status=booking.get("status", "confirmed"),
+            consent_given=bool(booking.get("consent_confirmed")),
         )
     )

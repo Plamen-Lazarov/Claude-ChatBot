@@ -28,6 +28,8 @@ class ClinicConfig(BaseModel):
     # Google Calendar id to read free/busy from and write events to. Must be
     # shared with the service-account email (see README).
     google_calendar_id: str = "primary"
+    # Public clinic phone shown to patients / used for the emergency fallback.
+    phone: str | None = None
     # Where to notify the owner of new bookings (used by the email notifier).
     owner_email: str | None = None
     owner_phone: str | None = None
@@ -88,4 +90,5 @@ DEMO_CLINIC = ClinicConfig(
     google_calendar_id="primary",
     # Set to a real address to receive booking emails (requires SMTP_* in .env).
     owner_email="owner@example.com",
+    phone="+359 2 123 4567",
 )

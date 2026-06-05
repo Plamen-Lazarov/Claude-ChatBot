@@ -119,6 +119,7 @@ def test_run_conversation_collects_bookings() -> None:
         "phone": "0888123456",
         "datetime": "2026-06-10T09:00:00",
         "service": "Профилактичен преглед",
+        "consent_confirmed": True,
     }
     responses = [
         SimpleNamespace(
@@ -161,6 +162,7 @@ def test_book_appointment_tool_confirms() -> None:
             "phone": "0888123456",
             "datetime": "2026-06-10T09:00:00",
             "service": "Профилактичен преглед",
+            "consent_confirmed": True,
         },
         DEMO_CLINIC,
         FakeCalendar(),
@@ -176,6 +178,22 @@ def test_book_appointment_tool_reports_missing_fields() -> None:
     assert result["status"] == "error"
 
 
+def test_book_appointment_tool_requires_consent() -> None:
+    # All fields present but consent_confirmed missing -> must be refused.
+    result = book_appointment(
+        {
+            "name": "Иван Петров",
+            "phone": "0888123456",
+            "datetime": "2026-06-10T09:00:00",
+            "service": "Профилактичен преглед",
+        },
+        DEMO_CLINIC,
+        FakeCalendar(),
+    )
+    assert result["status"] == "error"
+    assert "съгласие" in result["error"]
+
+
 def test_book_appointment_tool_reports_unavailable() -> None:
     result = book_appointment(
         {
@@ -183,6 +201,7 @@ def test_book_appointment_tool_reports_unavailable() -> None:
             "phone": "0888123456",
             "datetime": "2026-06-10T09:00:00",
             "service": "Профилактичен преглед",
+            "consent_confirmed": True,
         },
         DEMO_CLINIC,
         FakeCalendar(unavailable=True),
