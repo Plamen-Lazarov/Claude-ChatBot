@@ -68,6 +68,21 @@ tests/      pytest tests, one per service
 pytest
 ```
 
+## Database migrations
+
+The schema is versioned with **Alembic** so a real database (incl. a future
+Postgres) can be migrated without dropping data. The migration environment reads
+`DATABASE_URL` from app settings, so it targets the same DB as the app.
+
+```powershell
+alembic upgrade head      # build/upgrade the schema to the latest revision
+alembic downgrade -1      # roll back one revision
+alembic revision --autogenerate -m "describe change"   # after editing db/models.py
+```
+
+In development the app also calls `create_all` on startup for convenience; in
+production run `alembic upgrade head` instead.
+
 ## Google Calendar setup (service account)
 
 ClinicBot uses a **service account** so no clinic has to do a browser login.
@@ -123,4 +138,4 @@ free/busy, reporting `[OK]` or `[ERROR]` with a hint.
 - **No authentication** on the API (it's rate-limited, but unauthenticated).
 - Rate-limit + reservation storage are in-memory / SQLite (single-process); use Redis + Postgres for multi-instance scale.
 - No admin UI to manage clinics; config is seeded from code.
-- Schema changes recreate the dev DB (no Alembic migrations yet).
+- Dev auto-creates tables via `create_all` on startup; production should run `alembic upgrade head` (migrations live in `migrations/`).
