@@ -86,6 +86,37 @@ def add_booking(db: Session, conversation: Conversation, clinic_id: str, booking
     )
 
 
+def find_active_bookings(
+    db: Session, clinic_id: str, phone: str, now: datetime | None = None
+) -> list[Booking]:
+    """Return the clinic's upcoming, confirmed bookings for a phone number.
+
+    Used by the patient-facing cancel/reschedule flow to locate the caller's
+    appointment. Past and already-cancelled bookings are excluded; results are
+    sorted soonest-first. Phone is matched exactly (as stored at booking time).
+    """
+    now = now or datetime.now(timezone.utc)
+    rows = (
+        db.query(Booking)
+        .filter(
+            Booking.clinic_id == clinic_id,
+            Booking.phone == phone,
+            Booking.status == "confirmed",
+        )
+        .all()
+    )
+    upcoming = [row for row in rows if (start := _parse_iso(row.start_time)) and start >= now]
+    upcoming.sort(key=lambda b: b.start_time)
+    return upcoming
+
+
+def mark_booking_cancelled(db: Session, booking_id: int) -> None:
+    """Mark a booking cancelled. The caller commits."""
+    booking = db.get(Booking, booking_id)
+    if booking is not None:
+        booking.status = "cancelled"
+
+
 def forget_conversation(db: Session, conversation_id: str) -> dict | None:
     """Erase a patient's personal data for one conversation (GDPR right to erasure).
 
