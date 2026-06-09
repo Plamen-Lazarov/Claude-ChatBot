@@ -178,6 +178,71 @@ class CalendarService:
             "end": end.isoformat(),
         }
 
+    def reschedule_event(
+        self,
+        clinic: ClinicConfig,
+        event_id: str,
+        *,
+        when: datetime,
+        old_start: datetime | None = None,
+        now: datetime | None = None,
+    ) -> dict:
+        """Move an existing event to a new start time after validating the slot.
+
+        Validates exactly like ``book_appointment`` (future, within working
+        hours, still free), then ``patch``-es only the event's start/end so the
+        summary/description (and the event id) are preserved. ``old_start`` is
+        the appointment's current start: its interval is excluded from the
+        free/busy check so the event being moved doesn't block itself when the
+        new time overlaps the old one (e.g. a small shift). Raises
+        ``SlotUnavailable`` if the new time is past, off-hours, or taken.
+        """
+        tz = ZoneInfo(clinic.timezone)
+        start = when if when.tzinfo else when.replace(tzinfo=tz)
+        end = start + timedelta(minutes=clinic.appointment_length_min)
+        now = now or datetime.now(tz)
+
+        # 1) Must be in the future.
+        if start < now:
+            raise SlotUnavailable("Избраният час вече е минал.")
+
+        # 2) Must fall within the clinic's working hours that day.
+        hours = clinic.hours_for(start.date())
+        if hours is None:
+            raise SlotUnavailable("Клиниката не работи в избрания ден.")
+        open_t, close_t = hours
+        if start < datetime.combine(start.date(), open_t, tz) or end > datetime.combine(
+            start.date(), close_t, tz
+        ):
+            raise SlotUnavailable("Избраният час е извън работното време на клиниката.")
+
+        # 3) The slot (plus buffer) must still be free, ignoring the event we're
+        # moving (its old slot would otherwise look "busy" and block the shift).
+        buffer = timedelta(minutes=clinic.buffer_min)
+        busy = self._query_busy(clinic.google_calendar_id, start - buffer, end + buffer)
+        if old_start is not None:
+            old_s = old_start if old_start.tzinfo else old_start.replace(tzinfo=tz)
+            old_e = old_s + timedelta(minutes=clinic.appointment_length_min)
+            busy = [(s, e) for (s, e) in busy if not (s < old_e and e > old_s)]
+        if _overlaps(start - buffer, end + buffer, busy):
+            raise SlotUnavailable("Този час вече е зает. Моля, изберете друг свободен час.")
+
+        body = {
+            "start": {"dateTime": start.isoformat(), "timeZone": clinic.timezone},
+            "end": {"dateTime": end.isoformat(), "timeZone": clinic.timezone},
+        }
+        updated = (
+            self._client.events()
+            .patch(calendarId=clinic.google_calendar_id, eventId=event_id, body=body)
+            .execute()
+        )
+        return {
+            "id": updated.get("id", event_id),
+            "htmlLink": updated.get("htmlLink"),
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+        }
+
     def cancel_event(self, clinic: ClinicConfig, event_id: str) -> None:
         """Delete an event from the clinic's calendar.
 

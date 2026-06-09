@@ -7,8 +7,9 @@ appointment, and creates an event in the clinic's Google Calendar. The clinic
 owner is notified of each booking.
 
 > **Status:** MVP complete — message webhook, Bulgarian Claude agent with tool
-> use, Google Calendar booking, embeddable chat widget, SQLite persistence and
-> owner notifications, plus rate limiting and GDPR consent / on-demand erasure /
+> use, Google Calendar booking (incl. patient self-service cancellation and
+> rescheduling), embeddable chat widget, SQLite persistence and owner
+> notifications, plus rate limiting and GDPR consent / on-demand erasure /
 > retention scrub. See the roadmap and security status below.
 
 ## Tech stack
@@ -117,7 +118,7 @@ free/busy, reporting `[OK]` or `[ERROR]` with a hint.
 1. ✅ Project scaffold + `/health`
 2. ✅ Message webhook endpoint (`POST /api/messages`)
 3. ✅ Claude agent with Bulgarian system prompt + tool use
-4. ✅ Agent tools: `check_availability`, `book_appointment`
+4. ✅ Agent tools: `check_availability`, `book_appointment`, `cancel_appointment`, `reschedule_appointment`
 5. ✅ Google Calendar integration (free/busy + create event)
 6. ✅ Embeddable web chat widget (served at `/`)
 7. ✅ SQLite models: clinics, conversations, messages, bookings

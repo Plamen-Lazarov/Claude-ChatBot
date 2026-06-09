@@ -117,6 +117,21 @@ def mark_booking_cancelled(db: Session, booking_id: int) -> None:
         booking.status = "cancelled"
 
 
+def update_booking_time(
+    db: Session, booking_id: int, new_start: str, link: str | None = None
+) -> None:
+    """Move a booking to ``new_start`` (ISO 8601). The caller commits.
+
+    Used by the reschedule flow to keep the DB row in step with the calendar
+    event after it has been moved. Refreshes ``calendar_link`` when given.
+    """
+    booking = db.get(Booking, booking_id)
+    if booking is not None:
+        booking.start_time = new_start
+        if link is not None:
+            booking.calendar_link = link
+
+
 def forget_conversation(db: Session, conversation_id: str) -> dict | None:
     """Erase a patient's personal data for one conversation (GDPR right to erasure).
 

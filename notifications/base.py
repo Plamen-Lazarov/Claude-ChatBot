@@ -38,3 +38,19 @@ class Notifier(ABC):
             cancellation.get("service"),
             cancellation.get("start"),
         )
+
+    def notify_reschedule(self, clinic: ClinicConfig, reschedule: dict) -> None:
+        """Notify the owner that a patient moved an appointment to a new time.
+
+        ``reschedule`` carries the booking's ``service``, its ``old_start`` and
+        the new ``start`` (plus ``name``/``phone`` to identify it). Defaults to a
+        log line; channels may override (e.g. email). Never raises.
+        """
+        logger.info(
+            "RESCHEDULED booking @ %s — %s, %s: %s -> %s",
+            clinic.id,
+            reschedule.get("name"),
+            reschedule.get("service"),
+            reschedule.get("old_start"),
+            reschedule.get("start"),
+        )

@@ -35,6 +35,7 @@ class AgentResult:
     reply: str
     bookings: list[dict] = field(default_factory=list)
     cancellations: list[dict] = field(default_factory=list)
+    reschedules: list[dict] = field(default_factory=list)
 
 
 def _content_to_dicts(content: list) -> list[dict]:
@@ -90,6 +91,7 @@ def run_conversation(
     messages: list[dict] = list(history)
     bookings: list[dict] = []
     cancellations: list[dict] = []
+    reschedules: list[dict] = []
 
     for _ in range(max_tool_iterations):
         response = client.messages.create(
@@ -104,7 +106,10 @@ def run_conversation(
         # No tool requested (or none parseable) -> this is the final answer.
         if response.stop_reason != "tool_use" or not tool_uses:
             return AgentResult(
-                _extract_text(response.content) or _FALLBACK_REPLY, bookings, cancellations
+                _extract_text(response.content) or _FALLBACK_REPLY,
+                bookings,
+                cancellations,
+                reschedules,
             )
 
         # Build the calendar client only now that a tool actually needs it.
@@ -121,6 +126,8 @@ def run_conversation(
                 bookings.append(result)
             elif block.name == "cancel_appointment" and result.get("status") == "cancelled":
                 cancellations.append(result)
+            elif block.name == "reschedule_appointment" and result.get("status") == "rescheduled":
+                reschedules.append(result)
             tool_results.append(
                 {
                     "type": "tool_result",
@@ -131,4 +138,4 @@ def run_conversation(
         messages.append({"role": "user", "content": tool_results})
 
     # Exhausted the tool-use budget without a final text answer.
-    return AgentResult(_FALLBACK_REPLY, bookings, cancellations)
+    return AgentResult(_FALLBACK_REPLY, bookings, cancellations, reschedules)

@@ -83,6 +83,32 @@ class EmailNotifier(Notifier):
             smtp.send_message(msg)
         logger.info("Cancellation notification emailed to %s", clinic.owner_email)
 
+    def notify_reschedule(self, clinic: ClinicConfig, reschedule: dict) -> None:
+        if not clinic.owner_email or not self._host:
+            return self._fallback.notify_reschedule(clinic, reschedule)
+
+        msg = EmailMessage()
+        msg["Subject"] = f"Преместен час — {clinic.name}"
+        msg["From"] = self._sender
+        msg["To"] = clinic.owner_email
+        msg.set_content(
+            "Час беше преместен чрез ClinicBot:\n\n"
+            f"Клиника: {clinic.name}\n"
+            f"Име: {reschedule.get('name')}\n"
+            f"Телефон: {reschedule.get('phone')}\n"
+            f"Услуга: {reschedule.get('service')}\n"
+            f"Стар час: {reschedule.get('old_start')}\n"
+            f"Нов час: {reschedule.get('start')}\n"
+        )
+
+        with smtplib.SMTP(self._host, self._port) as smtp:
+            if self._use_tls:
+                smtp.starttls()
+            if self._user:
+                smtp.login(self._user, self._password)
+            smtp.send_message(msg)
+        logger.info("Reschedule notification emailed to %s", clinic.owner_email)
+
     @staticmethod
     def _body(clinic: ClinicConfig, booking: dict) -> str:
         return (

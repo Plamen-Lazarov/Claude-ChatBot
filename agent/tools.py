@@ -97,6 +97,37 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["phone"],
         },
     },
+    {
+        "name": "reschedule_appointment",
+        "description": (
+            "Move a patient's existing appointment to a new time. Look the booking "
+            "up by the phone number it was made with. If several upcoming "
+            "appointments share that number, ask the patient which one and pass its "
+            "current start in 'current_datetime'. ALWAYS use check_availability "
+            "first and confirm the new time with the patient before calling this."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "phone": {
+                    "type": "string",
+                    "description": "Phone number the appointment was booked with.",
+                },
+                "new_datetime": {
+                    "type": "string",
+                    "description": "New appointment start in ISO 8601 local time, e.g. 2026-06-12T14:00:00.",
+                },
+                "current_datetime": {
+                    "type": "string",
+                    "description": (
+                        "Optional current start of the appointment to move, ISO 8601 local "
+                        "time, used to pick one when several upcoming appointments share the phone."
+                    ),
+                },
+            },
+            "required": ["phone", "new_datetime"],
+        },
+    },
 ]
 
 
@@ -272,12 +303,106 @@ def cancel_appointment(
     }
 
 
+def reschedule_appointment(
+    tool_input: dict, clinic: ClinicConfig, calendar: CalendarService, db=None
+) -> dict:
+    """Find the patient's upcoming appointment by phone and move it to a new time.
+
+    Returns ``not_found`` when nothing matches, ``multiple`` (with the candidate
+    appointments) when the phone has several upcoming bookings and no
+    ``current_datetime`` was given to disambiguate, ``unavailable`` when the new
+    slot is taken/past/off-hours, or ``rescheduled`` after moving the calendar
+    event. The DB row's time is updated by the conversation layer (mirroring
+    booking/cancel).
+    """
+    phone = (tool_input.get("phone") or "").strip()
+    if not phone:
+        return {"status": "error", "error": "Липсва телефонен номер за намиране на резервацията."}
+    if db is None:
+        return {"status": "error", "error": "Вътрешна грешка: липсва достъп до базата данни."}
+
+    try:
+        new_when = datetime.fromisoformat(tool_input["new_datetime"])
+    except (KeyError, ValueError) as exc:
+        return {"status": "error", "error": f"Невалидна нова дата/час: {exc}"}
+
+    bookings = repository.find_active_bookings(db, clinic.id, phone)
+    if not bookings:
+        return {"status": "not_found", "error": "Не открих предстоящ запазен час за този телефон."}
+
+    if tool_input.get("current_datetime"):
+        try:
+            wanted = datetime.fromisoformat(tool_input["current_datetime"])
+        except ValueError as exc:
+            return {"status": "error", "error": f"Невалидна дата/час: {exc}"}
+        bookings = [b for b in bookings if _matches_instant(b.start_time, wanted, clinic.timezone)]
+        if not bookings:
+            return {"status": "not_found", "error": "Не открих час в посочения момент за този телефон."}
+
+    if len(bookings) > 1:
+        return {
+            "status": "multiple",
+            "appointments": [{"datetime": b.start_time, "service": b.service} for b in bookings],
+            "note": "Има няколко предстоящи часа за този телефон. Помолете пациента да уточни кой да се пренасрочи.",
+        }
+
+    booking = bookings[0]
+
+    # Hold the NEW slot so a concurrent booking/reschedule can't grab it between
+    # our free/busy check and the calendar move (same lock book_appointment uses).
+    tz = ZoneInfo(clinic.timezone)
+    new_start = new_when if new_when.tzinfo else new_when.replace(tzinfo=tz)
+    new_end = new_start + timedelta(minutes=clinic.appointment_length_min)
+    new_start_iso = new_start.isoformat()
+    if not repository.reserve_slot(db, clinic.id, new_start_iso, new_end.isoformat()):
+        return {
+            "status": "unavailable",
+            "error": "Този час току-що беше зает. Моля, изберете друг свободен час.",
+        }
+
+    # Pass the current start so the calendar layer ignores this event's own slot
+    # when checking the new time is free (lets a patient shift onto themselves).
+    try:
+        old_parsed = datetime.fromisoformat(booking.start_time.replace("Z", "+00:00"))
+        old_start = old_parsed if old_parsed.tzinfo else old_parsed.replace(tzinfo=tz)
+    except (ValueError, AttributeError):
+        old_start = None
+
+    link = booking.calendar_link
+    if booking.calendar_event_id:
+        try:
+            result = calendar.reschedule_event(
+                clinic, booking.calendar_event_id, when=new_when, old_start=old_start
+            )
+            link = result.get("htmlLink") or link
+        except SlotUnavailable as exc:
+            repository.release_reservation(db, clinic.id, new_start_iso)
+            return {"status": "unavailable", "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 - keep the bot resilient to API errors
+            repository.release_reservation(db, clinic.id, new_start_iso)
+            logger.exception("reschedule_event failed for booking %s", booking.id)
+            return {"status": "error", "error": f"Грешка при пренасрочване: {exc}"}
+
+    return {
+        "status": "rescheduled",
+        "booking_id": booking.id,
+        "service": booking.service,
+        "name": booking.patient_name,
+        "phone": booking.phone,
+        "old_start": booking.start_time,
+        "start": new_start_iso,
+        "event_id": booking.calendar_event_id,
+        "link": link,
+    }
+
+
 # --- Dispatch ---------------------------------------------------------------
 
 TOOL_FUNCTIONS = {
     "check_availability": check_availability,
     "book_appointment": book_appointment,
     "cancel_appointment": cancel_appointment,
+    "reschedule_appointment": reschedule_appointment,
 }
 
 
