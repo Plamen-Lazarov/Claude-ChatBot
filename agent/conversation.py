@@ -39,6 +39,8 @@ class ConversationService:
         repository.add_message(self.db, convo, "assistant", result.reply)
         for booking in result.bookings:
             repository.add_booking(self.db, convo, clinic.id, booking)
+        for cancellation in result.cancellations:
+            repository.mark_booking_cancelled(self.db, cancellation["booking_id"])
         self.db.commit()
 
         # Notify AFTER commit so a notification failure can't lose the booking.
@@ -47,5 +49,10 @@ class ConversationService:
                 self.notifier.notify_booking(clinic, booking)
             except Exception:  # noqa: BLE001 - notification must never break a booking
                 logger.exception("Owner notification failed for clinic %s", clinic.id)
+        for cancellation in result.cancellations:
+            try:
+                self.notifier.notify_cancellation(clinic, cancellation)
+            except Exception:  # noqa: BLE001 - notification must never break a cancellation
+                logger.exception("Owner cancellation notice failed for clinic %s", clinic.id)
 
         return convo.id, result.reply

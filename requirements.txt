@@ -4,6 +4,7 @@ anthropic>=0.40
 google-api-python-client>=2.120
 google-auth>=2.29
 SQLAlchemy>=2.0
+alembic>=1.13
 python-dotenv>=1.0
 pydantic>=2.6
 pydantic-settings>=2.2

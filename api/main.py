@@ -13,6 +13,7 @@ Run locally with:
     uvicorn api.main:app --reload
 """
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,11 +27,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from agent.conversation import ConversationService
+from calendar_service.service import CalendarService
 from channels.web import WebChannel
 from config.settings import configure_logging, get_settings
 from db import repository
 from db.seed import seed_demo_clinic
 from db.session import SessionLocal, get_db, init_db
+from notifications.factory import get_notifier
+
+logger = logging.getLogger(__name__)
 
 _WIDGET_FILE = Path(__file__).resolve().parent.parent / "channels" / "widget.html"
 _web_channel = WebChannel()
@@ -89,6 +94,16 @@ class MessageResponse(BaseModel):
     reply: str
 
 
+class ForgetResponse(BaseModel):
+    """Result of a GDPR erasure request for one conversation."""
+
+    conversation_id: str
+    messages_redacted: int
+    bookings_redacted: int
+    appointments_cancelled: int
+    detail: str
+
+
 @app.get("/", include_in_schema=False)
 def widget() -> FileResponse:
     """Serve the demo chat widget."""
@@ -114,3 +129,62 @@ def post_message(request: Request, req: MessageRequest, db: Session = Depends(ge
         clinic, incoming.conversation_id, incoming.text
     )
     return _web_channel.format_reply(conversation_id, reply)
+
+
+@app.post(
+    "/api/conversations/{conversation_id}/forget",
+    response_model=ForgetResponse,
+    tags=["chat"],
+)
+@limiter.limit(get_settings().rate_limit)
+def forget_conversation_data(
+    request: Request, conversation_id: str, db: Session = Depends(get_db)
+) -> dict:
+    """Erase a patient's personal data for a conversation (GDPR right to erasure).
+
+    Redacts the stored messages and booking PII, then best-effort cancels any
+    linked Google Calendar event so the patient's name/phone don't linger there.
+    Calendar failures (e.g. no credentials in the demo) never fail the request —
+    the database erasure, which is the legal obligation, has already committed.
+    """
+    summary = repository.forget_conversation(db, conversation_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Непознат разговор.")
+
+    cancelled = summary["cancelled"]
+    appointments_cancelled = 0
+    if cancelled:
+        clinic = repository.get_clinic_config(db, summary["clinic_id"])
+        notifier = get_notifier()
+        # Build the calendar client once; if creds are missing the DB erasure
+        # (the legal obligation) still stands and we just skip calendar deletes.
+        calendar = None
+        try:
+            calendar = CalendarService()
+        except Exception:  # noqa: BLE001 - no calendar creds / API down
+            logger.exception("Calendar unavailable during erasure for conversation %s", conversation_id)
+
+        for appt in cancelled:
+            event_id = appt.get("event_id")
+            if calendar and event_id:
+                try:
+                    calendar.cancel_event(clinic, event_id)
+                    appointments_cancelled += 1
+                except Exception:  # noqa: BLE001 - one failed delete must not abort erasure
+                    logger.exception("Could not cancel calendar event %s during erasure", event_id)
+            # Tell the owner the slot is free again (best-effort, never raises here).
+            try:
+                notifier.notify_cancellation(clinic, appt)
+            except Exception:  # noqa: BLE001 - notification must never break erasure
+                logger.exception("Owner cancellation notice failed for clinic %s", summary["clinic_id"])
+
+    detail = "Данните Ви бяха изтрити."
+    if appointments_cancelled:
+        detail += " Предстоящи часове бяха анулирани."
+    return {
+        "conversation_id": conversation_id,
+        "messages_redacted": summary["messages_redacted"],
+        "bookings_redacted": summary["bookings_redacted"],
+        "appointments_cancelled": appointments_cancelled,
+        "detail": detail,
+    }

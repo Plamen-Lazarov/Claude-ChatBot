@@ -6,8 +6,10 @@ agent replies **in Bulgarian**, checks the clinic's availability, books the
 appointment, and creates an event in the clinic's Google Calendar. The clinic
 owner is notified of each booking.
 
-> **Status:** scaffolding only. No features are implemented yet — just the
-> project skeleton and a `/health` endpoint.
+> **Status:** MVP complete — message webhook, Bulgarian Claude agent with tool
+> use, Google Calendar booking, embeddable chat widget, SQLite persistence and
+> owner notifications, plus rate limiting and GDPR consent / on-demand erasure /
+> retention scrub. See the roadmap and security status below.
 
 ## Tech stack
 - Python 3.11+, FastAPI + Uvicorn
@@ -66,6 +68,21 @@ tests/      pytest tests, one per service
 pytest
 ```
 
+## Database migrations
+
+The schema is versioned with **Alembic** so a real database (incl. a future
+Postgres) can be migrated without dropping data. The migration environment reads
+`DATABASE_URL` from app settings, so it targets the same DB as the app.
+
+```powershell
+alembic upgrade head      # build/upgrade the schema to the latest revision
+alembic downgrade -1      # roll back one revision
+alembic revision --autogenerate -m "describe change"   # after editing db/models.py
+```
+
+In development the app also calls `create_all` on startup for convenience; in
+production run `alembic upgrade head` instead.
+
 ## Google Calendar setup (service account)
 
 ClinicBot uses a **service account** so no clinic has to do a browser login.
@@ -110,11 +127,15 @@ free/busy, reporting `[OK]` or `[ERROR]` with a hint.
 - ✅ **Rate limiting** — IP-based (slowapi), `30/hour` per IP on `/api/messages` (configurable via `RATE_LIMIT`).
 - ✅ **Double-booking** — DB reservation lock (`slot_reservations`, unique clinic+start, TTL expiry) **plus** a free/busy recheck and working-hours/past validation.
 - ✅ **Prompt hardening** — scope-lock, prompt-injection resistance, medical-triage refusal with an emergency phone fallback.
-- ✅ **GDPR** — code-enforced consent (`consent_confirmed`) before booking; PII scrub via `python -m scripts.scrub_pii` (`RETENTION_DAYS`, default 90).
+- ✅ **GDPR** — code-enforced consent (`consent_confirmed`) before booking;
+  on-demand erasure via `POST /api/conversations/{id}/forget` (exposed as a
+  "delete my data" control in the widget; redacts stored PII, cancels the
+  linked calendar event and notifies the clinic owner the slot is free);
+  scheduled PII scrub via `python -m scripts.scrub_pii`
+  (`RETENTION_DAYS`, default 90).
 
 ### Still open before production
 - **No authentication** on the API (it's rate-limited, but unauthenticated).
 - Rate-limit + reservation storage are in-memory / SQLite (single-process); use Redis + Postgres for multi-instance scale.
 - No admin UI to manage clinics; config is seeded from code.
-- Widget needs a visible privacy notice + a patient data-deletion (DSAR) path.
-- Schema changes recreate the dev DB (no Alembic migrations yet).
+- Dev auto-creates tables via `create_all` on startup; production should run `alembic upgrade head` (migrations live in `migrations/`).

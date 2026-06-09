@@ -14,9 +14,8 @@ from datetime import datetime, timedelta, timezone
 
 from config.settings import configure_logging, get_settings
 from db.models import Booking, Message
+from db.repository import REDACTED as _REDACTED
 from db.session import SessionLocal
-
-_REDACTED = "[redacted]"
 
 
 def _parse(value: str) -> datetime | None:

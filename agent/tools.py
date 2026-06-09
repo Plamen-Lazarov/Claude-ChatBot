@@ -71,6 +71,32 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["name", "phone", "datetime", "service", "consent_confirmed"],
         },
     },
+    {
+        "name": "cancel_appointment",
+        "description": (
+            "Cancel a patient's existing appointment. Look the booking up by the "
+            "phone number it was made with. If several upcoming appointments share "
+            "that number, ask the patient which one and pass its exact datetime. "
+            "Always confirm the service and time with the patient before calling this."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "phone": {
+                    "type": "string",
+                    "description": "Phone number the appointment was booked with.",
+                },
+                "datetime": {
+                    "type": "string",
+                    "description": (
+                        "Optional appointment start in ISO 8601 local time, used to pick "
+                        "one when several upcoming appointments share the phone number."
+                    ),
+                },
+            },
+            "required": ["phone"],
+        },
+    },
 ]
 
 
@@ -181,11 +207,77 @@ def book_appointment(
     }
 
 
+def _matches_instant(stored_iso: str, wanted: datetime, tz_name: str) -> bool:
+    """True if a stored ISO start_time refers to the same instant as ``wanted``."""
+    tz = ZoneInfo(tz_name)
+    try:
+        stored = datetime.fromisoformat(stored_iso.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return False
+    stored = stored if stored.tzinfo else stored.replace(tzinfo=tz)
+    wanted = wanted if wanted.tzinfo else wanted.replace(tzinfo=tz)
+    return stored == wanted
+
+
+def cancel_appointment(
+    tool_input: dict, clinic: ClinicConfig, calendar: CalendarService, db=None
+) -> dict:
+    """Find the patient's upcoming appointment by phone and cancel it.
+
+    Returns ``not_found`` when nothing matches, ``multiple`` (with the candidate
+    appointments) when the phone has several upcoming bookings and no datetime was
+    given to disambiguate, or ``cancelled`` after removing the calendar event. The
+    DB row is marked cancelled by the conversation layer (mirroring booking).
+    """
+    phone = (tool_input.get("phone") or "").strip()
+    if not phone:
+        return {"status": "error", "error": "Липсва телефонен номер за намиране на резервацията."}
+    if db is None:
+        return {"status": "error", "error": "Вътрешна грешка: липсва достъп до базата данни."}
+
+    bookings = repository.find_active_bookings(db, clinic.id, phone)
+    if not bookings:
+        return {"status": "not_found", "error": "Не открих предстоящ запазен час за този телефон."}
+
+    if tool_input.get("datetime"):
+        try:
+            wanted = datetime.fromisoformat(tool_input["datetime"])
+        except ValueError as exc:
+            return {"status": "error", "error": f"Невалидна дата/час: {exc}"}
+        bookings = [b for b in bookings if _matches_instant(b.start_time, wanted, clinic.timezone)]
+        if not bookings:
+            return {"status": "not_found", "error": "Не открих час в посочения момент за този телефон."}
+
+    if len(bookings) > 1:
+        return {
+            "status": "multiple",
+            "appointments": [{"datetime": b.start_time, "service": b.service} for b in bookings],
+            "note": "Има няколко предстоящи часа за този телефон. Помолете пациента да уточни кой да се отмени.",
+        }
+
+    booking = bookings[0]
+    if booking.calendar_event_id:
+        try:
+            calendar.cancel_event(clinic, booking.calendar_event_id)
+        except Exception as exc:  # noqa: BLE001 - keep the bot resilient to API errors
+            logger.exception("cancel_event failed for booking %s", booking.id)
+            return {"status": "error", "error": f"Грешка при анулиране в календара: {exc}"}
+
+    return {
+        "status": "cancelled",
+        "booking_id": booking.id,
+        "service": booking.service,
+        "start": booking.start_time,
+        "phone": booking.phone,
+    }
+
+
 # --- Dispatch ---------------------------------------------------------------
 
 TOOL_FUNCTIONS = {
     "check_availability": check_availability,
     "book_appointment": book_appointment,
+    "cancel_appointment": cancel_appointment,
 }
 
 

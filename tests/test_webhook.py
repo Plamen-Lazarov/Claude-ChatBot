@@ -118,6 +118,15 @@ def test_root_serves_widget(client) -> None:
     assert "ClinicBot" in resp.text
 
 
+def test_widget_has_privacy_controls(client) -> None:
+    """The widget must show a GDPR notice and a working 'delete my data' control."""
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert 'id="forget"' in resp.text
+    assert "Изтрий данните ми" in resp.text  # delete-my-data button
+    assert "/forget" in resp.text  # calls the erasure endpoint
+
+
 def test_rate_limit_returns_429(client, monkeypatch) -> None:
     monkeypatch.setattr(conversation_module, "run_conversation", lambda h, c, **kw: AgentResult("ok"))
     main.limiter.enabled = True  # the fixture disables it by default
